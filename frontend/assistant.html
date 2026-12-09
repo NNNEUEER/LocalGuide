@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>智能助手 · TravelMind</title>
+  <link rel="stylesheet" href="/css/element.css">
+  <link rel="stylesheet" href="/css/assistant.css">
+  <script src="/js/assistant-session.js" defer></script>
+  <script src="/js/assistant.js" defer></script>
+</head>
+<body>
+  <main class="chat">
+    <header class="chat-header">
+      <a class="back-link" href="/" aria-label="返回首页"><i class="el-icon-arrow-left" aria-hidden="true"></i></a>
+      <h1>智能助手</h1>
+    </header>
+    <section class="conversation" aria-label="对话">
+      <div class="empty-state" id="empty-state" hidden>
+        <span class="assistant-icon" aria-hidden="true"><i class="el-icon-chat-dot-round"></i></span>
+        <h2>发条消息开始对话</h2>
+      </div>
+      <div id="messages" class="messages" role="log" aria-label="聊天记录"></div>
+    </section>
+    <div class="chat-footer">
+      <div class="status-row">
+        <p id="chat-status" role="status">正在连接助手…</p>
+        <button id="reload-history" class="reload" type="button" hidden>重新加载</button>
+      </div>
+      <form id="composer" class="composer">
+        <textarea id="message-input" aria-label="消息" placeholder="输入消息" rows="2" disabled required></textarea>
+        <button id="send-message" type="submit" disabled>发送 <i class="el-icon-position" aria-hidden="true"></i></button>
+      </form>
+      <p class="chat-note">当前为联调模式，助手会回显你发送的消息。</p>
+    </div>
+  </main>
+</body>
+</html>

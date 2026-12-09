@@ -1,0 +1,39 @@
+server:
+  address: 127.0.0.1
+  port: 8001
+
+agent:
+  business:
+    base-url: ${AGENT_BUSINESS_BASE_URL:http://127.0.0.1:8081}
+    connect-timeout: ${AGENT_BUSINESS_CONNECT_TIMEOUT:2s}
+    read-timeout: ${AGENT_BUSINESS_READ_TIMEOUT:2s}
+  amap:
+    mcp-url: ${AMAP_MCP_URL:https://mcp.amap.com/mcp}
+    api-key: ${AMAP_MAPS_API_KEY:${AGENT_MAP_API_KEY:}}
+  model:
+    provider: ${AGENT_MODEL_PROVIDER:stub}
+    base-url: ${AGENT_MODEL_BASE_URL:}
+    api-key: ${AGENT_MODEL_API_KEY:}
+    name: ${AGENT_MODEL_NAME:}
+    reasoning-effort: ${AGENT_MODEL_REASONING_EFFORT:}
+
+spring:
+  data:
+    redis:
+      host: "${spring.redis.host:${SPRING_REDIS_HOST:localhost}}"
+      port: "${spring.redis.port:${SPRING_REDIS_PORT:6379}}"
+      password: "${spring.redis.password:${SPRING_REDIS_PASSWORD}}"
+      lettuce:
+        pool:
+          max-active: 10
+          max-idle: 10
+          min-idle: 1
+          time-between-eviction-runs: 10s
+
+
+
+logging:
+  level:
+    # MCP URL 包含高德 Key，关闭 MCP 内部日志。
+    dev.langchain4j.mcp: 'OFF'
+    org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping: TRACE

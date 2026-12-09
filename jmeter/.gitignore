@@ -1,0 +1,6 @@
+users-1000.csv
+preparation-report.json
+*.jtl
+*.log
+*.class
+backups/

@@ -1,0 +1,89 @@
+# Java and Maven
+target/
+build/
+out/
+dist/
+*.class
+.mvn/maven-local.config
+settings-local.xml
+dependency-reduced-pom.xml
+HELP.md
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+*.egg-info/
+.coverage
+htmlcov/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+*.iws
+*.ipr
+.apt_generated/
+.classpath
+.factorypath
+.project
+.settings/
+.springBeans
+.sts4-cache/
+
+# Logs, caches and local files
+logs/
+*.log
+*.log.*
+.cache/
+tmp/
+temp/
+*.tmp
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Local environment and credentials
+/config/application.yaml
+.env
+.env.*
+!.env.example
+.envrc
+application-local.*
+application-secret.*
+application-secrets.*
+application-private.*
+secrets/
+credentials/
+credentials.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Frontend user uploads
+/frontend/imgs/blogs/
+
+# JMeter output
+/jmeter/user-mapping-check.json
+
+# Publish README files and HTTP API documentation
+*.md
+!README.md
+!/docs/api/endpoints.md
+!/docs/api/business-rules.md
+
+# Local design files and notes
+*.drawio
+踩坑记录.txt
+T2T3.txt
