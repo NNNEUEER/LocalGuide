@@ -82,12 +82,12 @@ mvn -f agent-service/pom.xml spring-boot:run
 
 ```powershell
 New-Item -ItemType Directory -Force -Path logs, temp | Out-Null
-$travelMindPrefix = (Get-Location).Path.Replace('\', '/') + '/'
-nginx -p "$travelMindPrefix" -c deploy/nginx.conf -t
-nginx -p "$travelMindPrefix" -c deploy/nginx.conf
+$localGuidePrefix = (Get-Location).Path.Replace('\', '/') + '/'
+nginx -p "$localGuidePrefix" -c deploy/nginx.conf -t
+nginx -p "$localGuidePrefix" -c deploy/nginx.conf
 ```
 
-打开 `http://localhost:8082/`。可用 `/api/shop-type/list` 和 `/agent/healthz` 分别核对两个代理，从页面底栏进入「智能助手」。需要停止这组 Nginx 进程时，运行 `nginx -p "$travelMindPrefix" -c deploy/nginx.conf -s quit`。
+打开 `http://localhost:8082/`。可用 `/api/shop-type/list` 和 `/agent/healthz` 分别核对两个代理，从页面底栏进入「智能助手」。需要停止这组 Nginx 进程时，运行 `nginx -p "$localGuidePrefix" -c deploy/nginx.conf -s quit`。
 
 `frontend/imgs/blogs/` 存放本机上传图片，由 Git 忽略。演示博客引用随仓库提供的静态图标。
 

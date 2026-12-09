@@ -1,7 +1,7 @@
-# TravelMind HTTP API. Keep routes aligned with Controller mappings and endpoints.md.
+# LocalGuide HTTP API. Keep routes aligned with Controller mappings and endpoints.md.
 openapi: 3.0.3
 info:
-  title: TravelMind API
+  title: LocalGuide API
   version: 1.0.0
   description: hmdp 的 33 条显式 Spring MVC 路由。Agent 会话已做隔离 MockMvc 检查及本机签发、吊销和重新签发验收。
 servers:

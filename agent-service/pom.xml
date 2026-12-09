@@ -14,7 +14,7 @@
     <groupId>com.travelmind</groupId>
     <artifactId>agent-service</artifactId>
     <version>0.0.1-SNAPSHOT</version>
-    <name>TravelMind Agent Service</name>
+    <name>LocalGuide Agent Service</name>
 
     <properties>
         <java.version>21</java.version>

@@ -53,7 +53,7 @@ public class AmapMcpConfig {
 
         return DefaultMcpClient.builder()
                 .transport(transport)
-                .clientName("TravelMind")
+                .clientName("LocalGuide")
                 .protocolDetectionTimeout(Duration.ofSeconds(1))
                 .initializationTimeout(Duration.ofSeconds(3))
                 .toolExecutionTimeout(Duration.ofSeconds(4))

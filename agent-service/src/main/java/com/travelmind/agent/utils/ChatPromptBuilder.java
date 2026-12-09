@@ -13,7 +13,7 @@ public class ChatPromptBuilder {
                                      SessionMetaData metaData) {
         return SystemMessage.from("""
             # 角色
-            你是 TravelMind 的%s生活服务助手。
+            你是 LocalGuide 的%s生活服务助手。
 
             # 会话元数据
             - 当前时区：%s

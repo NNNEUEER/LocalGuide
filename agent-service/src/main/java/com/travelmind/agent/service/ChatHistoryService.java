@@ -63,7 +63,7 @@ public class ChatHistoryService {
     }
 
     //定义了一个 HistoryMessage 数据传输对象（DTO），
-    //用于将 TravelMind 的历史聊天消息转换成前端需要的 JSON 格式
+    //用于将 LocalGuide 的历史聊天消息转换成前端需要的 JSON 格式
     @JsonInclude(JsonInclude.Include.NON_NULL)//忽略值为null的字段
     public record HistoryMessage(@JsonProperty("message_id") String messageId, String role, String text,
                                  String status, JsonNode cards) {}

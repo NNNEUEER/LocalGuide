@@ -1,4 +1,4 @@
-# TravelMind HTTP API
+# LocalGuide HTTP API
 
 默认直连地址为 `http://localhost:8081`。下列路径以 hmdp 的 Spring MVC 映射为准。浏览器经本地 Nginx 调用 hmdp 时使用 `/api` 前缀。业务接口以提交 `9d2b6ab` 为基线，Agent 会话及鉴权按 2026-11-27 工作树更新。
 
