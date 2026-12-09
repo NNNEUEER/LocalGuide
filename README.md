@@ -1,4 +1,4 @@
-# TravelMind
+# LocalGuide
 
 项目使用 Maven 和 Spring Boot。源码位于 `src/main/java`，数据库脚本、
 MyBatis 映射和 Redis Lua 脚本位于 `src/main/resources`。JMeter 压测配置位于
