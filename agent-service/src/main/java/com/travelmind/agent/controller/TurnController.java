@@ -1,7 +1,11 @@
 package com.travelmind.agent.controller;
 
 import cn.hutool.core.bean.BeanUtil;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.travelmind.agent.dto.AgentSession;
 import com.travelmind.agent.dto.SessionMetaData;
 import com.travelmind.agent.service.RecentSummaryService;
@@ -65,6 +69,7 @@ public class TurnController {
     private final StreamingChatModel streamingChatModel;
     private final StringRedisTemplate stringRedisTemplate;
     private final BusinessToolsFactory businessToolsFactory;
+    private final ObjectReader toolJsonReader;
 
     public TurnController(TurnLock turnLock,
                           TurnDeduplicator turnDeduplicator,
@@ -73,7 +78,8 @@ public class TurnController {
                           RecentSummaryService recentSummaryService,
                           StringRedisTemplate stringRedisTemplate,
                           StreamingChatModel streamingChatModel,
-                          BusinessToolsFactory businessToolsFactory) {
+                          BusinessToolsFactory businessToolsFactory,
+                          ObjectMapper objectMapper) {
         this.turnLock = turnLock;
         this.turnDeduplicator = turnDeduplicator;
         this.redisChatMemoryStore = redisChatMemoryStore;
@@ -82,6 +88,7 @@ public class TurnController {
         this.stringRedisTemplate = stringRedisTemplate;
         this.streamingChatModel = streamingChatModel;
         this.businessToolsFactory = businessToolsFactory;
+        this.toolJsonReader = objectMapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     }
 
 
@@ -167,7 +174,7 @@ public class TurnController {
                 messages.addFirst(systemMessage);
                 String timestampedInput = withTimestamp(now, inputText);
                 messages.add(UserMessage.from(timestampedInput));
-                log.info("UserMessage sessionId={} chars={} text={}", sessionId, inputText.length(), inputText);
+                log.info("{}用户输入：{}", logTimestamp(now), inputText);
 
                 //构造请求，包括工具和消息列表
                 var turnTools = businessToolsFactory.executorsForTurn(null);
@@ -176,18 +183,15 @@ public class TurnController {
                         .toolSpecifications(turnTools.specifications())
                         .build();
 
-                Consumer<String> onDelta = delta -> {
+                Consumer<SseMessage<?>> sendEvent = message -> {
                     if (streamClosed.getCount() == 0) {
                         throw new CancellationException("SSE stream closed");
                     }
 
                     try {
                         emitter.send(SseEmitter.event()
-                                .name("text_delta")
-                                .data(Map.of(
-                                        "message_id", messageId,
-                                        "delta", delta
-                                ), MediaType.APPLICATION_JSON));
+                                .name(message.category())
+                                .data(message.data(), MediaType.APPLICATION_JSON));
                     } catch (IOException e) {
                         streamClosed.countDown();
                         throw new UncheckedIOException(e);
@@ -195,7 +199,7 @@ public class TurnController {
                 };
 
                 String outputText = runLoop(
-                        request, deadlineNanos, turnTools, sessionId, onDelta, streamClosed);
+                        request, deadlineNanos, turnTools, messageId, sessionId, now.getZone(), sendEvent, streamClosed);
 
                 if (streamClosed.getCount() == 0) {
                     return;
@@ -239,6 +243,11 @@ public class TurnController {
             return text;
         }
         return "{" + MESSAGE_TIMESTAMP_FORMAT.format(time) + "}：" + text;
+    }
+
+    //日志时间的标准化
+    private static String logTimestamp(ZonedDateTime time) {
+        return "{" + MESSAGE_TIMESTAMP_FORMAT.format(time) + "}";
     }
 
     //更新滑动窗口，返回被淘汰的消息
@@ -398,12 +407,16 @@ public class TurnController {
     //Loop
     private String runLoop(ChatRequest request, long deadlineNanos,
                            BusinessToolsFactory.TurnTools turnTools,
+                           String messageId,
                            String sessionId,
-                           Consumer<String> delta,
+                           ZoneId sessionZone,
+                           Consumer<SseMessage<?>> sendEvent,
                            CountDownLatch streamClosed) throws ExecutionException, InterruptedException, TimeoutException {
         int MAX_LOOP_TURNS=20;
         int current = 1;
         List<ChatMessage> messages = new ArrayList<>(request.messages());
+        Consumer<String> onDelta = text -> sendEvent.accept(new SseMessage<>("text_delta", Map.of(
+                "message_id", messageId, "delta", text)));
 
         while(true){
             if (streamClosed.getCount() == 0) {
@@ -413,29 +426,64 @@ public class TurnController {
                 return "由于行动次数达到上限，强制退出";
             }
 
+            //构建请求
             ChatRequest nextRequest = request.toBuilder().messages(messages).build();
-            AiMessage aiMessage = requestModel(nextRequest, deadlineNanos,delta).aiMessage();
+            //获取AI回复
+            AiMessage aiMessage = requestModel(nextRequest, deadlineNanos, onDelta).aiMessage();
+            //AI回复的文本
             String responseText = aiMessage.text();
-            log.info("AiMessage sessionId={} hasToolCalls={} chars={} text={}", sessionId,
-                    aiMessage.hasToolExecutionRequests(), responseText == null ? 0 : responseText.length(), responseText);
+            String displayText = Objects.toString(responseText, "");
+            //获得工具调用消息
+            List<ToolExecutionRequest> requests = aiMessage.toolExecutionRequests();
+            boolean finalMessage = requests.isEmpty();
+            //把每个工具调用请求进行处理，并转化为列表
+            var toolCalls = requests.stream()
+                    .map(call -> Map.of(
+                            "call_id", Objects.toString(call.id(), ""),
+                            "name", Objects.toString(call.name(), ""),
+                            "arguments", parseToolJson(Objects.toString(call.arguments(), "{}"))))
+                    .toList();
+            //SSE发送AiMessage
+            sendEvent.accept(new SseMessage<>("ai_message", Map.of(
+                    "message_id", messageId, "step", current, "final", finalMessage,
+                    "text", displayText, "tool_calls", toolCalls)));
+            log.info("{}LLM回复：{}", logTimestamp(ZonedDateTime.now(sessionZone)), displayText);
 
-            if (!aiMessage.hasToolExecutionRequests()) {
+            if (finalMessage) {
                 return responseText;
             }
 
             messages.add(aiMessage);
-            for (ToolExecutionRequest call : aiMessage.toolExecutionRequests()) {
+            //解析并进行工具调用
+            for (ToolExecutionRequest call : requests) {
                 if (streamClosed.getCount() == 0) {
                     throw new CancellationException("SSE stream closed");
                 }
                 if (deadlineNanos - System.nanoTime() <= 0) {
                     throw new TimeoutException("本轮对话超时");
                 }
-                messages.add(executeTool(call, turnTools.executors(), sessionId));
-                log.info("ToolMessage sessionId={} tool={} callId={} arguments={}",
-                        sessionId, call.name(), call.id(), call.arguments());
+                //获取工具调用参数
+                String arguments = Objects.toString(call.arguments(), "").strip();
+                log.info("{}工具调用：{}，参数：[{}]", logTimestamp(ZonedDateTime.now(sessionZone)), call.name(),
+                        "{}".equals(arguments) ? "" : arguments);
+                ToolExecutionResultMessage result = executeTool(call, turnTools.executors(), sessionId);
+                sendEvent.accept(new SseMessage<>("tool_result", Map.of(
+                        "step", current, "call_id", Objects.toString(result.id(), ""),
+                        "name", Objects.toString(result.toolName(), ""), "result", parseToolJson(result.text()))));
+                messages.add(result);
             }
             current++;
         }
     }
+
+    private Object parseToolJson(String text) {
+        try {
+            return toolJsonReader.readTree(text);
+        } catch (JsonProcessingException e) {
+            return text;
+        }
+    }
+
+    //声明信息类
+    public record SseMessage<T>(String category, T data) {}
 }

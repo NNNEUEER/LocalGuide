@@ -52,6 +52,7 @@ temp/
 Thumbs.db
 
 # Local environment and credentials
+/deploy/nginx/
 /config/application.yaml
 .env
 .env.*

@@ -78,16 +78,11 @@ mvn -f agent-service/pom.xml spring-boot:run
 
 ### 4. 启动 Nginx
 
-在第三个终端使用仓库的 [Nginx 示例配置](deploy/nginx.conf)。它从 `frontend/` 提供页面，将 `/api/` 转发到业务服务，将 `/agent/` 转发到 Agent 并关闭 SSE 缓冲。
+将 Windows 版 `nginx.exe` 放到 `deploy/nginx/`，然后双击项目根目录的 `start-nginx.cmd`。也可以在项目根目录运行同名脚本。Git 会忽略 `deploy/nginx/`。
 
-```powershell
-New-Item -ItemType Directory -Force -Path logs, temp | Out-Null
-$localGuidePrefix = (Get-Location).Path.Replace('\', '/') + '/'
-nginx -p "$localGuidePrefix" -c deploy/nginx.conf -t
-nginx -p "$localGuidePrefix" -c deploy/nginx.conf
-```
+脚本使用仓库配置，从 `frontend/` 提供页面，将 `/api/` 转发到业务服务，将 `/agent/` 转发到 Agent 并关闭 SSE 缓冲。 [Nginx 配置](deploy/nginx.conf)
 
-打开 `http://localhost:8082/`。可用 `/api/shop-type/list` 和 `/agent/healthz` 分别核对两个代理，从页面底栏进入「智能助手」。需要停止这组 Nginx 进程时，运行 `nginx -p "$localGuidePrefix" -c deploy/nginx.conf -s quit`。
+打开 `http://localhost:8082/`。可用 `/api/shop-type/list` 和 `/agent/healthz` 分别核对两个代理，从页面底栏进入「智能助手」。在项目根目录运行 `.\deploy\nginx\nginx.exe -p ./ -c deploy/nginx.conf -s quit` 可停止 Nginx。
 
 `frontend/imgs/blogs/` 存放本机上传图片，由 Git 忽略。演示博客引用随仓库提供的静态图标。
 

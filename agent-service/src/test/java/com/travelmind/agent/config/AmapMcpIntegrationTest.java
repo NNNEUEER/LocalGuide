@@ -42,6 +42,7 @@ import org.springframework.web.client.RestClient;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -152,14 +153,23 @@ class AmapMcpIntegrationTest {
                                 .matches(timestampPattern + "请查沈阳故宫的坐标");
                         var call = ToolExecutionRequest.builder().id("map-call-1")
                                 .name("geocode").arguments("{\"address\":\"沈阳故宫\"}").build();
-                        handler.onCompleteResponse(ChatResponse.builder().aiMessage(AiMessage.from(call)).build());
+                        var unknownCall = ToolExecutionRequest.builder().id("map-call-2")
+                                .name("unknown_tool").arguments("invalid JSON").build();
+                        handler.onCompleteResponse(ChatResponse.builder()
+                                .aiMessage(AiMessage.from(call, unknownCall)).build());
                     } else {
-                        assertThat(chat.messages().getLast()).isInstanceOfSatisfying(
+                        assertThat(chat.messages().get(chat.messages().size() - 2)).isInstanceOfSatisfying(
                                 ToolExecutionResultMessage.class, message -> {
                                     assertThat(message.id()).isEqualTo("map-call-1");
                                     assertThat(message.text()).contains("123.454343,41.797344").doesNotContain(FAKE_KEY);
                                 });
-                        handler.onPartialResponse("沈阳故宫的坐标已查到。");
+                        assertThat(chat.messages().getLast()).isInstanceOfSatisfying(
+                                ToolExecutionResultMessage.class, message -> {
+                                    assertThat(message.id()).isEqualTo("map-call-2");
+                                    assertThat(message.text()).contains("UNKNOWN_TOOL");
+                                });
+                        handler.onPartialResponse("沈阳故宫的坐标");
+                        handler.onPartialResponse("已查到。");
                         handler.onCompleteResponse(ChatResponse.builder()
                                 .aiMessage(AiMessage.from("沈阳故宫的坐标已查到。")).build());
                     }
@@ -178,7 +188,7 @@ class AmapMcpIntegrationTest {
             var memory = mock(RedisChatMemoryStore.class);
             when(memory.getMessages("test-session")).thenReturn(List.of());
             var controller = new TurnController(locks, mock(TurnDeduplicator.class), memory,
-                    mock(SessionMetaDataStore.class), mock(RecentSummaryService.class), redis, model, factory);
+                    mock(SessionMetaDataStore.class), mock(RecentSummaryService.class), redis, model, factory, mapper);
             var mvc = MockMvcBuilders.standaloneSetup(controller).build();
 
             var turn = mvc.perform(post("/turns").requestAttr("session",
@@ -190,8 +200,36 @@ class AmapMcpIntegrationTest {
                     .andExpect(request().asyncStarted()).andReturn();
             turn.getAsyncResult(10_000);
             var response = mvc.perform(asyncDispatch(turn)).andExpect(status().isOk()).andReturn().getResponse();
-            assertThat(response.getContentAsString(StandardCharsets.UTF_8))
-                    .contains("event:progress", "event:text_delta", "event:done", "沈阳故宫的坐标已查到。");
+            String body = response.getContentAsString(StandardCharsets.UTF_8);
+            assertThat(body).doesNotContain(FAKE_KEY);
+            String[] events = body.strip().split("\\R\\R");
+            assertThat(Arrays.stream(events).map(event -> event.lines().findFirst().orElseThrow()).toList())
+                    .containsExactly("event:progress", "event:ai_message", "event:tool_result", "event:tool_result",
+                            "event:text_delta", "event:text_delta", "event:ai_message", "event:done");
+
+            JsonNode toolRequest = readSseData(events[1]);
+            assertThat(toolRequest.path("final").asBoolean()).isFalse();
+            assertThat(toolRequest.path("text").asText()).isEmpty();
+            assertThat(toolRequest.at("/tool_calls/0/name").asText()).isEqualTo("geocode");
+            assertThat(toolRequest.at("/tool_calls/0/arguments/address").asText()).isEqualTo("沈阳故宫");
+            assertThat(toolRequest.at("/tool_calls/1/arguments").asText()).isEqualTo("invalid JSON");
+
+            JsonNode success = readSseData(events[2]);
+            assertThat(success.path("call_id")).isEqualTo(toolRequest.at("/tool_calls/0/call_id"));
+            assertThat(success.path("result").isObject()).isTrue();
+            assertThat(success.path("result").toString()).contains("123.454343,41.797344");
+            JsonNode failure = readSseData(events[3]);
+            assertThat(failure.path("call_id")).isEqualTo(toolRequest.at("/tool_calls/1/call_id"));
+            assertThat(failure.at("/result/error/code").asText()).isEqualTo("UNKNOWN_TOOL");
+
+            JsonNode finalMessage = readSseData(events[6]);
+            assertThat(finalMessage.path("final").asBoolean()).isTrue();
+            assertThat(finalMessage.path("tool_calls")).isEmpty();
+            assertThat(finalMessage.path("text").asText()).isEqualTo("沈阳故宫的坐标已查到。");
+            assertThat(readSseData(events[4]).path("delta").asText()).isEqualTo("沈阳故宫的坐标");
+            assertThat(readSseData(events[5]).path("delta").asText()).isEqualTo("已查到。");
+            assertThat(readSseData(events[4]).path("message_id")).isEqualTo(finalMessage.path("message_id"));
+            assertThat(readSseData(events[7]).path("assistant_message_id")).isEqualTo(finalMessage.path("message_id"));
             assertThat(rounds.get()).isEqualTo(2);
             assertThat(remoteCalls).hasSize(1);
             ArgumentCaptor<List<ChatMessage>> savedMessages = ArgumentCaptor.captor();
@@ -219,6 +257,12 @@ class AmapMcpIntegrationTest {
                 .web(WebApplicationType.NONE).logStartupInfo(false)
                 .run("--AMAP_MAPS_API_KEY=" + key, "--spring.main.banner-mode=off",
                         "--agent.amap.mcp-url=http://127.0.0.1:" + server.getAddress().getPort() + "/mcp");
+    }
+
+    private JsonNode readSseData(String event) throws IOException {
+        String dataLine = event.lines().skip(1).findFirst().orElseThrow();
+        assertThat(dataLine).startsWith("data:");
+        return mapper.readTree(dataLine.substring("data:".length()));
     }
 
     private JsonNode invoke(BusinessToolsFactory.TurnTools tools, String name, String args) throws IOException {
