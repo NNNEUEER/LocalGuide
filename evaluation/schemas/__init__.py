@@ -1,3 +1,4 @@
+from .collection import CollectionResult, RawSSEEvent
 from .dataset import (
     AnswerExpected,
     ContextExpected,
@@ -10,10 +11,12 @@ from .dataset import (
 
 __all__ = [
     "AnswerExpected",
+    "CollectionResult",
     "ContextExpected",
     "EntityReference",
     "EvaluationCase",
     "Expected",
+    "RawSSEEvent",
     "TrajectoryExpected",
     "TurnCase",
 ]

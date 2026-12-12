@@ -23,6 +23,7 @@ def load_dataset(path: str | PathLike[str]) -> list[EvaluationCase]:
                 raise ValueError(f"{source}:{line_number}: {error}") from error
 
             first_line = first_line_by_id.get(case.case_id)
+            # 查重
             if first_line is not None:
                 raise ValueError(
                     f"{source}:{line_number}: duplicate case_id {case.case_id!r} "

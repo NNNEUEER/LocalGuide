@@ -97,3 +97,69 @@ mvn -f agent-service/pom.xml spring-boot:run
 Agent 的业务查询工具通过 `AGENT_BUSINESS_BASE_URL` 指定业务服务，默认 `http://127.0.0.1:8081`。可用 `AGENT_BUSINESS_CONNECT_TIMEOUT`、`AGENT_BUSINESS_READ_TIMEOUT` 覆盖默认的 `2s` 超时。每轮工具实例由 `BusinessToolsFactory` 创建。
 
 在 Agent 的启动环境设置高德 Web 服务 Key `AMAP_MAPS_API_KEY` 即可启用地图工具，已有的 `AGENT_MAP_API_KEY` 也可使用。Agent 通过 Streamable HTTP MCP 查询地理编码、逆地理编码、步行与公交路线。路线坐标使用 GCJ-02，工具按沈阳场景配置。 [高德 MCP 接入文档](https://lbs.amap.com/api/mcp-server/gettingstarted)
+
+## LocalGuide Agent 评测数据集
+
+`evaluation/` 是独立的 Python 模块。数据集使用 UTF-8 JSONL，每行一个 `EvaluationCase`。每个用例按顺序包含一轮或多轮 `TurnCase`，每轮可分别声明工具轨迹、最终回答和上下文预期。[示例数据集](evaluation/datasets/examples.jsonl)
+
+在仓库根目录使用 Python 3.10 或更新版本运行以下命令。
+
+```powershell
+python -m pip install -r evaluation/requirements.txt
+python -m pytest evaluation/tests
+```
+
+```python
+from evaluation.dataset_loader import load_dataset
+
+cases = load_dataset("evaluation/datasets/examples.jsonl")
+```
+
+后续 Runner 可为每个用例准备独立会话，根据 `metadata` 准备环境，然后在同一会话内顺序发送 `turns`。省略 `expected` 或设为 `null` 的轮次仍执行并记录 Trace，质量评分跳过该轮。填写 `expected` 时须提供至少一项检查，空对象会触发校验错误。
+
+### 工具调用预期
+
+- `required_tools` 中的工具都要调用，顺序不限。`any_of_tools` 非空时，至少调用其中一个。例如推荐店铺时可填写 `["searchShopsByName", "searchShopsByType"]`，允许按店名或分类检索。
+- `tool_arguments` 中的每个工具至少有一次调用须同时匹配所列参数，允许额外参数。最终回答的城市、预算和数量等业务约束写在 `answer.constraints`。
+- `context.reference` 使用 `source_turn` 和从 1 开始的 `index` 定位历史最终回答中的实体。填写 `target_tool` 和 `target_argument` 时，要求本轮调用目标工具并传入该实体的标识。仅验证回答中的指代时可省略这两个字段。
+- `max_tool_calls` 限制本轮工具调用总次数，重复调用逐次计数，`0` 表示禁止调用。一条调用可以同时满足多项要求。Schema 会检查调用上限能否容纳必要调用，以及必需、候选和引用目标工具与禁用规则是否冲突。
+
+### 上下文预期
+
+`context.expected_state` 写出要验证的状态值，证据来自本轮最终回答或工具调用参数。可用 `context.criteria` 说明具体判据。例如预算从 100 元提高到 150 元后，恢复话题时让用户询问当前上限，要求回答明确给出 150 元。仅推荐人均 80 元的店铺无法区分这两个上限。
+
+追问历史门店的关门时间时，可以使用历史最终回答中已有工具结果支持的营业时间，也可以重新查询。校验 `answer.must_ground_in_tool_results` 时应关联同一用例中相应轮次的工具结果。
+
+### 单轮 SSE 采集
+
+在仓库根目录使用已安装 `evaluation/requirements.txt` 的 Python 环境。使用登录后的 `GET /api/assistant/session` 返回的同一对 `data.agentToken` 和 `data.sessionId`，分别设置环境变量 `LOCALGUIDE_AGENT_TOKEN` 和 `LOCALGUIDE_SESSION_ID`。命令行从环境变量读取凭证。
+
+```powershell
+python -X utf8 -m evaluation.collect_turn --base-url http://127.0.0.1:8082/agent --session-id $env:LOCALGUIDE_SESSION_ID --input '帮我推荐五家沈阳烧烤店，人均不超过100元。' --trace-path temp/traces/turn_001.jsonl
+```
+
+直接访问 Java 服务时可使用默认地址 `http://127.0.0.1:8001`。`--client-message-id` 默认生成 UUID。每轮使用新的输出路径，已有 Trace 或同名结果文件时采集器会在发请求前退出。`--connect-timeout`、`--read-timeout`、`--total-timeout` 分别控制建连、一次网络读取和整轮时限，默认值依次为 5、115、125 秒。
+
+```python
+import os
+from evaluation.core.collector import collect_turn
+
+async def collect_one():
+    return await collect_turn(
+        base_url="http://127.0.0.1:8001",
+        session_id=os.environ["LOCALGUIDE_SESSION_ID"],
+        client_message_id="turn-002",
+        input_text="第三家有什么优惠券？",
+        agent_token=os.environ["LOCALGUIDE_AGENT_TOKEN"],
+        trace_path="temp/traces/turn_002.jsonl",
+    )
+```
+
+`collect_turn` 返回 `CollectionResult`。可传入 `client=httpx.AsyncClient(...)` 复用连接池，调用方负责关闭该客户端。采集器自行创建的客户端会随请求关闭。每轮只发送一次，禁用自动重定向。调用方取消时，采集器会尽量保存 `cancelled` 结果，并继续抛出 `asyncio.CancelledError`。
+
+`POST /turns` 使用 `X-Agent-Token`、`Accept: text/event-stream` 和 `Content-Type: application/json`，请求体形如 `{"client_message_id":"turn-002","input":{"type":"text","text":"第三家有什么优惠券？"}}`。Nginx 对外路径为 `/agent/turns`。Java 从 Token 对应的会话取得 `sessionId`，从 Redis 读取 `city`、`language`、`location` 和 `zoneId`。采集器的 `session_id` 仅用于本地关联。`--metadata` 接受 JSON 对象，传入非空对象会提示当前接口使用服务端会话值，客户端无法通过本轮请求覆盖这些值。
+
+- `turn_001.jsonl` 每行一条 `RawSSEEvent`，记录 `seq`、`event`、`elapsed_ms`、`data`、`raw_data`、`event_id`。保留 `progress`、`ai_message`、`tool_result`、终止事件和未知事件。`raw_data` 是 SSE 解码后的 data 原文，JSON 解析失败时 `data` 同样保存原文。
+- `text_delta` 只参与计数和计时。`ttft_ms` 记录从发起请求到收到第一个非空字符串 `delta` 的时间，空格和换行有效。缺少此类增量时为 `null`。所有事件都占用 `seq`，因此落盘序号可能跳号。
+- `turn_001.result.json` 保存会话与客户端消息编号、Trace 路径、接收和落盘计数、TTFT、总耗时、HTTP 状态码、终止事件、采集状态和错误信息。每条事件写入后立即刷新文件，网络异常和本地错误信息写入结果。创建文件失败时以调用返回值或命令行输出为准。
+- 仅 `done.status == "completed"` 判为完成。当前 Java 通过 `completeWithError` 处理执行异常，流可能提前结束。正常 EOF 缺少终止事件时为 `incomplete`，传输异常为 `connection_error`，客户端超时为 `timeout`。采集器也兼容显式 `error` 事件，将其记为 `agent_error`。

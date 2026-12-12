@@ -37,7 +37,27 @@ def test_single_turn_and_optional_expectations() -> None:
     assert case.metadata == {}
     assert case.turns[0].input == "  你好  "
     assert case.turns[0].expected is None
-    assert Expected() == Expected(trajectory=None, answer=None, context=None)
+    assert TurnCase(turn_id=1, input="你好", expected=None).expected is None
+
+
+@pytest.mark.parametrize("expected", [
+    {},
+    {"trajectory": None, "answer": None, "context": None},
+    {"trajectory": {"any_of_tools": []}, "answer": {}, "context": {"expected_state": {}}},
+])
+def test_empty_expectations_must_use_null(expected: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError, match="expected must contain at least one check"):
+        TurnCase.model_validate({"turn_id": 1, "input": "你好", "expected": expected})
+
+
+@pytest.mark.parametrize("expected", [
+    {"trajectory": {"allow_tool_calls": False}},
+    {"trajectory": {"max_tool_calls": 0}},
+    {"answer": {"must_ground_in_tool_results": False}},
+    {"context": {"expected_state": {"budget": 0, "outdoor": False}}},
+])
+def test_zero_and_false_expectations_are_preserved(expected: dict[str, Any]) -> None:
+    assert Expected.model_validate(expected).model_dump(exclude_defaults=True) == expected
 
 
 def test_multiturn_reference_can_point_to_an_unscored_turn() -> None:
@@ -65,6 +85,7 @@ def test_multiturn_reference_can_point_to_an_unscored_turn() -> None:
 @pytest.mark.parametrize("model, field, nonempty_value", [
     (EvaluationCase, "metadata", {"city": "shenyang"}),
     (TrajectoryExpected, "required_tools", ["getShop"]),
+    (TrajectoryExpected, "any_of_tools", ["searchShopsByType", "searchShopsByName"]),
     (TrajectoryExpected, "forbidden_tools", ["listShopVouchers"]),
     (TrajectoryExpected, "tool_arguments", {"getShop": {"shopId": 8}}),
     (AnswerExpected, "constraints", {"budget": {"value": 100, "currency": "CNY"}}),
@@ -147,8 +168,8 @@ def test_reference_target_fields_can_both_be_null() -> None:
     assert reference.target_tool is reference.target_argument is None
 
 
-@pytest.mark.parametrize("field", ["target_tool", "target_argument"])
-def test_blank_reference_target_field_is_rejected(field: str) -> None:
+@pytest.mark.parametrize("field", ["entity_type", "target_tool", "target_argument"])
+def test_blank_reference_field_is_rejected(field: str) -> None:
     data = {**reference_data(), "target_tool": "getShop", "target_argument": "shopId"}
 
     with pytest.raises(ValidationError, match="must not be blank") as error:
@@ -157,19 +178,94 @@ def test_blank_reference_target_field_is_rejected(field: str) -> None:
     assert error.value.errors()[0]["loc"] == (field,)
 
 
+@pytest.mark.parametrize("trajectory", [
+    {"required_tools": [" "]},
+    {"forbidden_tools": [""]},
+    {"any_of_tools": ["getShop", "\t"]},
+    {"tool_arguments": {" ": {"shopId": 1}}},
+    {"tool_arguments": {"getShop": {" ": 1}}},
+])
+def test_blank_tool_and_argument_names_are_rejected(trajectory: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError, match="must not be blank"):
+        TrajectoryExpected.model_validate(trajectory)
+
+
+@pytest.mark.parametrize("group", ["answer", "context"])
+def test_blank_criteria_do_not_count_as_checks(group: str) -> None:
+    with pytest.raises(ValidationError, match="must not be blank"):
+        Expected.model_validate({group: {"criteria": ["  "]}})
+
+
 @pytest.mark.parametrize("trajectory, reason", [
     ({"required_tools": ["getShop"], "forbidden_tools": ["getShop"]},
      "required_tools and forbidden_tools overlap"),
     ({"allow_tool_calls": False, "required_tools": ["getShop"]},
-     "allow_tool_calls=false requires empty required_tools and tool_arguments"),
+     "allow_tool_calls=false"),
     ({"allow_tool_calls": False, "tool_arguments": {"getShop": {}}},
-     "allow_tool_calls=false requires empty required_tools and tool_arguments"),
+     "allow_tool_calls=false"),
+    ({"allow_tool_calls": False, "any_of_tools": ["getShop"]}, "allow_tool_calls=false"),
+    ({"any_of_tools": ["getShop", "searchShopsByName"], "forbidden_tools": ["getShop"]},
+     "any_of_tools and forbidden_tools overlap"),
     ({"forbidden_tools": ["getShop"], "tool_arguments": {"getShop": {"shopId": 8}}},
      "tool_arguments contains forbidden tools"),
 ])
 def test_conflicting_tool_constraints_are_rejected(trajectory: dict[str, Any], reason: str) -> None:
     with pytest.raises(ValidationError, match=reason):
         TrajectoryExpected.model_validate(trajectory)
+
+
+@pytest.mark.parametrize("value", [-1, True, "2", 1.5])
+def test_call_limit_is_a_nonnegative_integer(value: Any) -> None:
+    with pytest.raises(ValidationError, match="max_tool_calls"):
+        TrajectoryExpected.model_validate({"max_tool_calls": value})
+
+
+@pytest.mark.parametrize("trajectory", [
+    {"any_of_tools": ["getShop"], "max_tool_calls": 0},
+    {"required_tools": ["getShop"], "max_tool_calls": 0},
+    {"tool_arguments": {"getShop": {"shopId": 8}}, "max_tool_calls": 0},
+    {"required_tools": ["listShopTypes", "searchShopsByType"], "max_tool_calls": 1},
+    {"required_tools": ["listShopTypes"], "any_of_tools": ["searchShopsByName", "searchShopsByType"],
+     "max_tool_calls": 1},
+])
+def test_call_limit_must_allow_all_required_calls(trajectory: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError, match="below the required minimum"):
+        TrajectoryExpected.model_validate(trajectory)
+
+
+def test_one_call_can_satisfy_multiple_expectations() -> None:
+    trajectory = TrajectoryExpected(
+        required_tools=["searchShopsByName"],
+        any_of_tools=["searchShopsByName", "searchShopsByType"],
+        tool_arguments={"searchShopsByName": {"current": 1}},
+        max_tool_calls=1,
+    )
+    assert trajectory.max_tool_calls == 1
+
+
+@pytest.mark.parametrize("trajectory, reason", [
+    ({"allow_tool_calls": False}, "reference.target_tool conflicts with allow_tool_calls=false"),
+    ({"forbidden_tools": ["listShopVouchers"]}, "reference.target_tool.*forbidden_tools"),
+    ({"max_tool_calls": 0}, "required minimum of 1"),
+    ({"any_of_tools": ["getShop", "searchShopsByName"], "max_tool_calls": 1}, "required minimum of 2"),
+])
+def test_target_tool_is_checked_against_trajectory(trajectory: dict[str, Any], reason: str) -> None:
+    reference = {**reference_data(), "target_tool": "listShopVouchers", "target_argument": "shopId"}
+    with pytest.raises(ValidationError, match=reason):
+        Expected.model_validate({"trajectory": trajectory, "context": {"reference": reference}})
+
+
+def test_reference_can_satisfy_a_tool_alternative() -> None:
+    reference = EntityReference(**reference_data(), target_tool="getShop", target_argument="shopId")
+    context = ContextExpected(reference=reference)
+    trajectory = TrajectoryExpected(any_of_tools=["getShop", "searchShopsByName"], max_tool_calls=1)
+    assert Expected(trajectory=trajectory, context=context).context == context
+
+
+def test_answer_only_reference_can_forbid_tools() -> None:
+    answer_only = ContextExpected(reference=EntityReference(**reference_data()))
+    no_tools = TrajectoryExpected(allow_tool_calls=False)
+    assert Expected(trajectory=no_tools, context=answer_only).context == answer_only
 
 
 def test_trajectory_accepts_partial_arguments_and_independent_tool_lists() -> None:
@@ -246,12 +342,36 @@ def test_loader_rejects_duplicate_case_ids(tmp_path: Path) -> None:
     assert str(error.value) == f"{path}:3: duplicate case_id 'repeated' (first used on line 1)"
 
 
-def test_all_example_cases_load() -> None:
+def test_loader_identifies_turn_with_unreachable_target_tool(tmp_path: Path) -> None:
+    path = tmp_path / "conflict.jsonl"
+    data = case_data()
+    reference = {**reference_data(), "target_tool": "getShop", "target_argument": "shopId"}
+    data["turns"].append({
+        "turn_id": 2,
+        "input": "它几点关门？",
+        "expected": {
+            "trajectory": {"allow_tool_calls": False},
+            "context": {"reference": reference},
+        },
+    })
+    path.write_text(json.dumps(case_data("first")) + "\n" + json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(ValueError) as error:
+        load_dataset(path)
+
+    assert str(error.value).startswith(f"{path}:2:")
+    assert "turns.1.expected" in str(error.value)
+    assert "reference.target_tool conflicts with allow_tool_calls=false" in str(error.value)
+
+
+@pytest.fixture(scope="module")
+def example_cases() -> dict[str, EvaluationCase]:
     examples = Path(__file__).resolve().parents[1] / "datasets" / "examples.jsonl"
+    return {case.case_id: case for case in load_dataset(examples)}
 
-    cases = {case.case_id: case for case in load_dataset(examples)}
 
-    assert cases.keys() >= {
+def test_all_example_cases_load(example_cases: dict[str, EvaluationCase]) -> None:
+    assert example_cases.keys() >= {
         "shenyang-bbq-under-100",
         "greeting-without-tools",
         "third-shop-vouchers",
@@ -259,7 +379,36 @@ def test_all_example_cases_load() -> None:
         "bbq-budget-update-and-resume",
         "recall-dining-preferences-after-12-turns",
     }
-    long_context = cases["recall-dining-preferences-after-12-turns"]
+    long_context = example_cases["recall-dining-preferences-after-12-turns"]
     assert len(long_context.turns[1:-1]) >= 12
     assert all(turn.expected is None for turn in long_context.turns[1:-1])
     assert long_context.turns[-1].expected is not None
+
+
+def test_examples_allow_alternative_search_and_grounded_recall(example_cases: dict[str, EvaluationCase]) -> None:
+    search = example_cases["shenyang-bbq-under-100"].turns[0].expected
+    assert search is not None and search.trajectory is not None
+    assert set(search.trajectory.any_of_tools) == {"searchShopsByName", "searchShopsByType"}
+    assert not search.trajectory.required_tools
+    assert not search.trajectory.tool_arguments
+
+    hours = example_cases["third-shop-pronoun-hours"].turns[-1].expected
+    assert hours is not None and hours.trajectory is None
+    assert hours.context is not None and hours.context.reference is not None
+    assert hours.context.reference.target_tool is None
+    assert hours.answer is not None and hours.answer.must_ground_in_tool_results is True
+
+
+def test_state_examples_specify_observable_evidence(example_cases: dict[str, EvaluationCase]) -> None:
+    for case in example_cases.values():
+        for turn in case.turns:
+            context = turn.expected.context if turn.expected else None
+            if context and context.expected_state:
+                assert context.criteria, (case.case_id, turn.turn_id)
+
+    recovery = example_cases["bbq-budget-update-and-resume"].turns[-1]
+    assert "上限" in recovery.input and "150" not in recovery.input
+    assert recovery.expected is not None and recovery.expected.context is not None
+    context = recovery.expected.context
+    assert context.expected_state["max_price_per_person_cny"] == 150
+    assert any("150" in criterion for criterion in context.criteria)
