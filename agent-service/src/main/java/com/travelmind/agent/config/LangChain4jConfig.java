@@ -12,9 +12,14 @@ import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
 import java.time.Duration;
+import java.util.Map;
 
 @Configuration(proxyBeanMethods = false)
 public class LangChain4jConfig {
+
+    // 关闭Deepseek思考模式
+    private static final Map<String, Object> DEEPSEEK_NO_THINKING =
+            Map.of("thinking", Map.of("type", "disabled"));
 
     @Bean
     @ConditionalOnProperty(prefix = "agent.model", name = "provider", havingValue = "openai-compatible")
@@ -35,7 +40,9 @@ public class LangChain4jConfig {
                 .maxRetries(0)
                 .logRequests(false)
                 .logResponses(false);
-        if (StringUtils.hasText(reasoningEffort)) {
+        if (modelName.startsWith("deepseek-")) {
+            builder.customParameters(DEEPSEEK_NO_THINKING);
+        } else if (StringUtils.hasText(reasoningEffort)) {
             builder.reasoningEffort(reasoningEffort);
         }
         return builder.build();
@@ -65,7 +72,9 @@ public class LangChain4jConfig {
                 .logRequests(false)
                 .logResponses(false);
 
-        if (StringUtils.hasText(reasoningEffort)) {
+        if (modelName.startsWith("deepseek-")) {
+            builder.customParameters(DEEPSEEK_NO_THINKING);
+        } else if (StringUtils.hasText(reasoningEffort)) {
             builder.reasoningEffort(reasoningEffort);
         }
 

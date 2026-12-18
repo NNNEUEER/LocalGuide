@@ -78,7 +78,6 @@ def _record_event(
 async def _receive(
     client: httpx.AsyncClient,
     base_url: str,
-    input_text: str,
     agent_token: str,
     timeout: httpx.Timeout,
     trace: TextIO,
@@ -90,7 +89,7 @@ async def _receive(
         "POST",
         f"{base_url.rstrip('/')}/turns",
         headers={"X-Agent-Token": agent_token},
-        json={"client_message_id": result.client_message_id, "input": {"type": "text", "text": input_text}},
+        json={"client_message_id": result.client_message_id, "input": {"type": "text", "text": result.user_input}},
         timeout=timeout,
         follow_redirects=False,
     ) as source:
@@ -137,6 +136,7 @@ async def collect_turn(
     result = CollectionResult(
         session_id=session_id,
         client_message_id=client_message_id,
+        user_input=input_text,
         trace_path=Path(trace_path),
         status="incomplete",
     )
@@ -179,7 +179,7 @@ async def collect_turn(
                 started = time.perf_counter()
                 try:
                     await asyncio.wait_for(
-                        _receive(http, base_url, input_text, agent_token, timeout, trace, result, started),
+                        _receive(http, base_url, agent_token, timeout, trace, result, started),
                         timeout=total_timeout,
                     )
                 finally:

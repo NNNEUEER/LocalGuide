@@ -74,6 +74,7 @@ async def collect_mock(
         assert not client.is_closed
     assert len(requests) == 1
     assert result.result_path == result.trace_path.with_name("turn_001.result.json")
+    assert result.user_input == options["input_text"] == json.loads(requests[0].content)["input"]["text"]
     assert CollectionResult.model_validate_json(result.result_path.read_bytes()) == result
     assert TOKEN not in result.result_path.read_text(encoding="utf-8")
     assert TOKEN not in result.trace_path.read_text(encoding="utf-8")
@@ -88,6 +89,7 @@ def read_trace(path: Path) -> list[RawSSEEvent]:
 async def test_request_trace_order_counts_and_first_delta(
     options: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    options["input_text"] = "  第三家有什么优惠券？\n请列清楚。  "
     ticks = count(10)
     monkeypatch.setattr(collector, "time", SimpleNamespace(perf_counter=lambda: next(ticks)))
     tool_call = (

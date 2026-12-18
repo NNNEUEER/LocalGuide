@@ -12,6 +12,11 @@ CollectionStatus = Literal[
 ]
 
 
+def result_path_for(trace_path: Path) -> Path:
+    """由原始事件文件名定位同目录的采集结果。"""
+    return trace_path.with_suffix(".result.json")
+
+
 class RawSSEEvent(BaseModel):
     """按接收顺序编号，保留 SSE 解码后的原文和 JSON 解析值。"""
 
@@ -36,6 +41,7 @@ class CollectionResult(BaseModel):
 
     session_id: str = Field(description="调用方提供的会话编号，用于关联同一会话的多轮记录，应与 Agent Token 绑定的会话一致。")
     client_message_id: str = Field(description="客户端为本轮请求分配的消息编号，服务端在同一会话内用它识别重复提交。")
+    user_input: str = Field(description="发送给 /turns 的 input.text 原文，供离线重建用户消息。")
     trace_path: Path = Field(description="本轮原始 SSE 事件的 JSONL 输出路径，采集结果另存为同目录下的 .result.json 文件。")
     status: CollectionStatus = Field(description="本轮采集的执行状态。仅收到 status 为 completed 的 done 事件且采集成功时记为 completed。")
     received_event_count: int = Field(
@@ -65,4 +71,4 @@ class CollectionResult(BaseModel):
     @property
     def result_path(self) -> Path:
         """由 trace_path 推导出的采集结果文件路径，例如 turn_001.result.json。"""
-        return self.trace_path.with_suffix(".result.json")
+        return result_path_for(self.trace_path)

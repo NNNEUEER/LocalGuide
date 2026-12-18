@@ -161,5 +161,34 @@ async def collect_one():
 
 - `turn_001.jsonl` 每行一条 `RawSSEEvent`，记录 `seq`、`event`、`elapsed_ms`、`data`、`raw_data`、`event_id`。保留 `progress`、`ai_message`、`tool_result`、终止事件和未知事件。`raw_data` 是 SSE 解码后的 data 原文，JSON 解析失败时 `data` 同样保存原文。
 - `text_delta` 只参与计数和计时。`ttft_ms` 记录从发起请求到收到第一个非空字符串 `delta` 的时间，空格和换行有效。缺少此类增量时为 `null`。所有事件都占用 `seq`，因此落盘序号可能跳号。
-- `turn_001.result.json` 保存会话与客户端消息编号、Trace 路径、接收和落盘计数、TTFT、总耗时、HTTP 状态码、终止事件、采集状态和错误信息。每条事件写入后立即刷新文件，网络异常和本地错误信息写入结果。创建文件失败时以调用返回值或命令行输出为准。
+- `turn_001.result.json` 保存用户输入原文 `user_input`、会话与客户端消息编号、Trace 路径、接收和落盘计数、TTFT、总耗时、HTTP 状态码、终止事件、采集状态和错误信息。每条事件写入后立即刷新文件，网络异常和本地错误信息写入结果。创建文件失败时以调用返回值或命令行输出为准。
 - 仅 `done.status == "completed"` 判为完成。当前 Java 通过 `completeWithError` 处理执行异常，流可能提前结束。正常 EOF 缺少终止事件时为 `incomplete`，传输异常为 `connection_error`，客户端超时为 `timeout`。采集器也兼容显式 `error` 事件，将其记为 `agent_error`。
+
+### 离线重建执行轨迹
+
+在仓库根目录运行以下命令，解析器会读取 `turn_001.jsonl` 和同目录的 `turn_001.result.json`，新建 `turn_001.trace.json`。可通过 `--output` 指定新的输出文件。
+
+```powershell
+python -X utf8 -m evaluation.parse_trace temp/traces/turn_001.jsonl --turn-id 1
+```
+
+旧版结果缺少 `user_input` 时，解析器会指出文件和缺失字段。知道原句时可通过 `--legacy-user-input` 或 Python 的 `legacy_user_input` 传入，仅在重建时补齐缺失值。JSONL 要求每行一个完整的 `RawSSEEvent`，校验失败会报告文件路径和行号，消息字段错误还会标出事件名和 `seq`。
+
+```python
+from evaluation.core.parser import load_trace, parse_trace, save_trace
+from evaluation.schemas import ConversationTrace
+
+first = parse_trace("temp/traces/turn_001.jsonl")
+second = parse_trace("temp/traces/turn_002.jsonl", turn_id=2)
+conversation = ConversationTrace(
+    case_id="shop-follow-up",
+    session_id=first.collection_result.session_id,
+    turns=[first, second],
+)
+output = save_trace(conversation, "temp/traces/conversation.trace.json")
+restored = load_trace(output)
+```
+
+`save_trace` 和 `load_trace` 支持单轮 `TurnTrace` 和多轮 `ConversationTrace`。会话至少包含一轮，轮次从 1 连续递增，且每轮的会话编号必须一致。每轮的 `messages` 以一条 `UserMessage` 开始，后续按文件顺序将 `ai_message` 和 `tool_result` 转为 `AIMessage` 和 `ToolMessage`。读取时根据 `type` 恢复具体消息类型。原始 `seq` 可跳号，工具返回通过 `turn.tool_results_for(call_id)` 查找。
+
+`turn.final_answer` 取最后一条 `final=true` 的模型回复文本，缺失时为 `None`。`llm_rounds`、`tool_call_count`、`tool_result_count` 分别统计模型消息、发起的工具调用和收到的工具返回。`tool_success_count` 只统计 `result.success` 为布尔值 `true` 的返回。采集中断时保留已有消息和未返回的调用，原始状态、TTFT 和耗时可从 `turn.collection_result` 读取。
