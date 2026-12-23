@@ -9,7 +9,6 @@ import com.travelmind.service.IVoucherOrderService;
 import com.travelmind.utils.RedisIDWorker;
 import com.travelmind.utils.UserHolder;
 import jakarta.annotation.Resource;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -22,7 +21,6 @@ import static com.travelmind.utils.RedisConstants.SECKILL_ORDER_KEY;
 import static com.travelmind.utils.RedisConstants.SECKILL_ORDER_OUTBOX_KEY;
 import static com.travelmind.utils.RedisConstants.SECKILL_STOCK_KEY;
 
-@Slf4j
 @Service
 public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrder> implements IVoucherOrderService {
 
@@ -71,9 +69,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 .eq("voucher_id", voucherOrder.getVoucherId()).gt("stock", 0)
                 .update();
         if (!success) {
-            log.error("秒杀订单无法落库，数据库库存不足，orderId={}, voucherId={}",
-                    voucherOrder.getId(), voucherOrder.getVoucherId());
-            return;
+            throw new IllegalStateException("秒杀库存扣减失败，orderId=" + voucherOrder.getId()
+                    + ", voucherId=" + voucherOrder.getVoucherId());
         }
         if (!save(voucherOrder)) {
             throw new IllegalStateException("秒杀订单保存失败，orderId=" + voucherOrder.getId());

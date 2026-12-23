@@ -46,7 +46,7 @@ mysql -u root -p --default-character-set=utf8mb4 -e "SOURCE src/main/resources/d
 
 启动带密码的 Redis。业务服务和 Agent 使用同一 Redis 实例和逻辑库，默认连接本机的 0 号库。
 
-在 RabbitMQ 创建应用用户 `hmdp`，给它授予 `/` 虚拟主机内的 `configure`、`write`、`read` 权限，三项可使用 `^hmdp\.seckill\.order\.(exchange|queue)$`。业务服务会声明持久化 Direct 交换机 `hmdp.seckill.order.exchange` 和队列 `hmdp.seckill.order.queue`，用 `hmdp.seckill.order` 绑定。
+在 RabbitMQ 创建应用用户 `hmdp`，给它授予 `/` 虚拟主机内的 `configure`、`write`、`read` 权限，三项可使用 `^hmdp\.seckill\.order\.(exchange|queue|dlq)$`。已有部署若使用旧正则，启动前需将 `dlq` 纳入授权。业务服务在持久化 Direct 交换机 `hmdp.seckill.order.exchange` 上绑定主队列 `hmdp.seckill.order.queue` 和最终死信队列 `hmdp.seckill.order.dlq`。落库失败的订单经本地重试和 Redis 延迟重投后仍失败时，进入死信队列等待人工核对。[秒杀重试规则](docs/api/business-rules.md#秒杀库存与订单)
 
 ### 2. 启动业务服务
 

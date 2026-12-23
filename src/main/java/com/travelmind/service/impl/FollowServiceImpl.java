@@ -52,7 +52,7 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
                     eq("user_id", userId).
                     eq("follow_user_id", followUserId));
             if(isSuccess){
-                stringRedisTemplate.opsForZSet().remove(key,followUserId.toString());
+                stringRedisTemplate.opsForSet().remove(key,followUserId.toString());
             }
         }
         return Result.ok();

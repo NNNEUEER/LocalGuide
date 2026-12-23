@@ -41,8 +41,9 @@
 2. **查询。** 优惠券列表的 SQL 只过滤 `v.status=1`，库存来自 DB 左连接。没有时间区间过滤，列表库存可能与 Redis 不同，也不能代表当前请求可获资格。
 3. **接收订单。** `RedisIDWorker` 先生成订单 ID。Lua 检查库存和 `seckill:order:{voucherId}`，通过后预扣 Redis 库存、标记用户并写入待投递集合 `seckill:orders:outbox`。待投递记录包含 `userId`、`voucherId`、`id`。
 4. **实际业务检查。** 当前 Lua 和 Java 下单路径均未检查活动起止时间、券类型或券上架状态。一人一单由 Redis Set 与后台 DB 查询实现。库存检查在重复判断之前，重复请求不一定得到“不可重复下单”。
-5. **异步投递。** 后台将待投递记录送到 RabbitMQ 交换机 `hmdp.seckill.order.exchange`，路由至 `hmdp.seckill.order.queue`。收到发布确认且没有退回消息时清理对应记录。发布失败、超时或无法路由的记录留在 Redis，供后台重试。
+5. **异步投递。** 同一定时任务每次先取最多 64 条待投递订单，再取最多 16 条到期重试订单，均经 `hmdp.seckill.order.exchange` 路由至 `hmdp.seckill.order.queue`。收到发布确认且没有退回消息时，从对应 ZSET 删除记录。发布失败、超时或无法路由的记录留在 Redis，供后台重试。
 6. **入库。** 监听器按消息中的用户 ID 获取 Redisson `lock:order:{userId}`，调用 `@Transactional createVoucherOrder`。事务内检查同用户同券订单，以 `stock > 0` 为条件扣 DB 库存并保存订单。一人一单检查也防止重复投递导致重复扣库。
-7. **ACK。** 监听器正常返回后确认消息。数据库操作抛异常会触发重新投递，事务回滚。DB 库存不足的分支记录错误并确认消息，Redis 库存未回补。接口返回订单 ID 表示请求已进入异步流程。
+7. **落库重试。** 每轮首次落库失败后，依次等待 100、200、400 毫秒并加上小于各自间隔一半的随机扰动，最多本地重试 3 次。等待前释放用户锁，每次重新调用事务方法。库存条件更新影响 0 行也视为失败。仍失败时将下一轮订单写入 `seckill:orders:retry`，以到期毫秒时间戳为分数。`retryRound` 从 0 开始，6 轮延迟依次为 10 秒、30 秒、1 分钟、5 分钟、10 分钟、30 分钟，另加小于 1 秒的随机扰动。重复写入同一轮记录保留首次到期时间。
+8. **确认与死信。** 订单落库成功、已存在或已安排下一轮时，监听器正常返回并确认原消息。第 6 轮本地重试仍失败时，应用通过原交换机以 `hmdp.seckill.order.dlq` 为路由键投递至同名持久化死信队列，确认投递成功后才返回。写入重试集合失败或死信投递未确认时，监听器抛出异常交由 RabbitMQ 重投。重试期间保留 Redis 预扣库存和购买标记，最终死信按订单 ID 人工核对。
 
 来源 [VoucherServiceImpl](../../src/main/java/com/travelmind/service/impl/VoucherServiceImpl.java) · [VoucherMapper.xml](../../src/main/resources/mapper/VoucherMapper.xml) · [VoucherOrderServiceImpl](../../src/main/java/com/travelmind/service/impl/VoucherOrderServiceImpl.java) · [RedisIDWorker](../../src/main/java/com/travelmind/utils/RedisIDWorker.java) · [seckill.lua](../../src/main/resources/seckill.lua) · [unlock.lua](../../src/main/resources/unlock.lua) · [hmdp.sql](../../src/main/resources/db/hmdp.sql)。
